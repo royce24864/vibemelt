@@ -23,3 +23,6 @@ Desktop.ini
 !.env.example
 
 ref/
+
+# Keep the refactor local for now
+/src/main_refactored/
