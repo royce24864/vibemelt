@@ -66,9 +66,12 @@ void update_channels()
       set_safe_channels();
       if(invalid_rc_frame_count == 1 || (invalid_rc_frame_count % 25) == 0)
       {
-        DEBUG_LOGF("RC: invalid frame #%u values=[%d,%d,%d,%d,%d,%d,%d,%d]",
-                   invalid_rc_frame_count, frame[1], frame[2], frame[3], frame[4],
-                   frame[5], frame[6], frame[7], frame[8]);
+        DEBUG_LOGF("RC: invalid frame #%u (%d channels)",
+                   invalid_rc_frame_count, NUM_CHANNELS);
+        for(int channel = 1; channel <= NUM_CHANNELS; channel++)
+        {
+          DEBUG_LOGF("RC: CH%d=%d", channel, frame[channel]);
+        }
       }
     }
   }

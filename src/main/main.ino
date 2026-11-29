@@ -1,3 +1,10 @@
+// Set to 6 for a stock FlySky FS-i6: CH5 calibration, CH6 WiFi/capture.
+// The default 8-channel layout also has spin-direction and tank-boost switches.
+#ifndef VIBEMELT_RADIO_CHANNELS
+#define VIBEMELT_RADIO_CHANNELS 8
+#endif
+#include "Radio_Layout.h"
+
 #include <esp_task_wdt.h>
 #include <Wire.h>
 #include <SparkFun_LIS331.h>
@@ -107,17 +114,7 @@ const int animSpeed = 100;   // ms between LED updates when in animation mode
 //------Reciever config-----------
 #define RXpin Serial1  // XIAO ESP32-C3 receiver iBus signal on D7/RX/GPIO20
 IBusBM IBus;    // IBus object
-const int NUM_CHANNELS = 8; //number of reciever channels to use
-
-//------Field-oriented control map------
-const int CH_TRANSLATE_LR = 1;     // right stick X: field left/right translation
-const int CH_TRANSLATE_FB = 2;     // right stick Y: field forward/back translation
-const int CH_SPIN_THROTTLE = 3;    // spin throttle
-const int CH_HEADING_YAW = 4;      // left/right stick: rotate the runtime drive-heading frame
-const int CH_SPIN_DIR = 5;         // spin direction switch
-const int CH_WIFI_MODE = 6;        // WiFi/OTA mode switch
-const int CH_CONFIG_MODE = 7;      // config/calibration mode switch
-const int CH_CONFIG_SAVE = 8;      // calibration capture/gestures; hold for tank-drive boost otherwise
+// Channel numbers and the six/eight-channel layout are in Radio_Layout.h.
 
 //------Driving characteristcs------
 constexpr unsigned long TANK_BOOST_SAMPLE_INTERVAL_MS = 20; // 50 Hz, only in tank mode
@@ -161,7 +158,7 @@ const int stick_deadzone_percent = 8;
 const int throttle_low_percent = 5; //percentage of the configured logical spin range
 float percentdecel = DEFAULT_PERCENT_DECEL; //live angular width of each translation pulse
 float translation_scale_factor = DEFAULT_TRANSLATION_SCALE_FACTOR; //0=no pulse change, 1=full change
-const unsigned long mode_switch_hold_ms = 1000; //CH6/CH7 must be high this long before entering special modes
+const unsigned long mode_switch_hold_ms = 1000; //mode switch entry hold
 const unsigned long WIFI_AP_HEALTH_INTERVAL_MS = 1000;
 const unsigned long WIFI_AP_RETRY_INTERVAL_MS = 2000;
 const int wifi_entry_max_rpm =400;
@@ -343,6 +340,7 @@ volatile bool dshot_outputs_ready = false;
 bool config_mode = false;
 ConfigCalibrationStage config_calibration_stage = CONFIG_STAGE_RPM;
 bool config_save_latched = false;
+bool wifi_switch_release_required = false;
 int config_stage_press_count = 0;
 unsigned long config_stage_press_start_ms = 0;
 unsigned long config_entry_high_start_ms = 0;
@@ -799,7 +797,11 @@ void enter_config_mode()
   set_robot_state(ROBOT_CONFIG);
   DEBUG_LOGF("config: entering %s spin calibration; accelerometer zero starting",
              reversed ? "REVERSE" : "NORMAL");
-  config_save_latched = false;
+  // A CH6 already held when entering calibration must be released before it
+  // can count as a capture. It must also be released after leaving calibration
+  // before the shared switch can request WiFi.
+  config_save_latched = SIX_CHANNEL_RADIO && duty[CH_CONFIG_SAVE] >= 40;
+  if(SIX_CHANNEL_RADIO) wifi_switch_release_required = true;
   config_stage_press_count = 0;
   config_stage_press_start_ms = 0;
   last_config_adjust_ms = millis();
@@ -835,7 +837,7 @@ void update_config_mode()
 
   if(config_switch_high != config_switch_was_high)
   {
-    DEBUG_LOGF("config: CH7 %s value=%d",
+    DEBUG_LOGF("config: CH%d %s value=%d", CH_CONFIG_MODE,
                config_switch_high ? "high" : "low", duty[CH_CONFIG_MODE]);
     config_switch_was_high = config_switch_high;
   }
@@ -884,6 +886,12 @@ bool wifi_entry_requested()
   static bool wifi_switch_was_high = false;
   static unsigned long last_blocked_log_ms = 0;
   static unsigned long last_pending_log_ms = 0;
+  if(SIX_CHANNEL_RADIO)
+  {
+    if(config_mode) wifi_switch_release_required = true;
+    else if(rc_status && duty[CH_WIFI_MODE] < 40)
+      wifi_switch_release_required = false;
+  }
   bool wifi_switch_high = duty[CH_WIFI_MODE] > 50;
   bool rc_safe = rc_status == true;
   bool throttle_safe = spin_requested_command(spin_throttle_input_percent) <=
@@ -896,7 +904,8 @@ bool wifi_entry_requested()
   bool ch4_safe = ch4_centered_value == 0;
   bool motor_request_safe = motorL == 0 && motorR == 0 && motor_on == false;
   bool rpm_safe = rpm < wifi_entry_max_rpm;
-  bool config_clear = config_mode == false;
+  bool config_clear = config_mode == false &&
+                      (!SIX_CHANNEL_RADIO || !wifi_switch_release_required);
   bool all_entry_checks_pass = rc_safe && throttle_safe && ch1_safe && ch2_safe &&
                                ch4_safe && motor_request_safe && rpm_safe &&
                                config_clear;
@@ -984,8 +993,8 @@ void handle_config_save_button()
     if(completed_press_count >= config_stage_advance_press_count)
     {
       config_calibration_stage = CONFIG_STAGE_HEADING;
-      DEBUG_LOGF("config: entering heading-offset calibration after %d CH8 presses with %d staged RPM points",
-                 completed_press_count, calibration.correction_point_count);
+      DEBUG_LOGF("config: entering heading-offset calibration after %d CH%d presses with %d staged RPM points",
+                 completed_press_count, CH_CONFIG_SAVE, calibration.correction_point_count);
       show_led_feedback("config heading mode", 1000, calibration.correction_point_count);
     }
   }
@@ -996,7 +1005,8 @@ void handle_config_save_button()
 
     if(config_calibration_stage == CONFIG_STAGE_HEADING)
     {
-      DEBUG_LOG("config: CH8 ignored in heading stage; lower CH7 to commit calibration");
+      DEBUG_LOGF("config: CH%d ignored in heading stage; lower CH%d to commit calibration",
+                 CH_CONFIG_SAVE, CH_CONFIG_MODE);
       show_led_feedback("config heading mode", 400);
       return;
     }
@@ -1011,8 +1021,8 @@ void handle_config_save_button()
     {
       config_stage_press_count++;
     }
-    DEBUG_LOGF("config: RPM-stage CH8 sequence %d/%d (heading) %d/%d (clear)",
-               config_stage_press_count, config_stage_advance_press_count,
+    DEBUG_LOGF("config: RPM-stage CH%d sequence %d/%d (heading) %d/%d (clear)",
+               CH_CONFIG_SAVE, config_stage_press_count, config_stage_advance_press_count,
                config_stage_press_count, config_clear_press_count);
 
     if(config_stage_press_count >= config_clear_press_count)
@@ -1198,7 +1208,8 @@ void config_loop()
 //----------------------------------------------------------------------------------------
 void update_spin_direction_input()
 {
-  // Select before CH7 entry, then keep the motor direction and calibration
+  if(SIX_CHANNEL_RADIO) return; // CH5 is calibration; use normal spin direction.
+  // Select before calibration entry, then keep the motor direction and calibration
   // profile fixed until that calibration session ends.
   if(!rc_status || config_mode || wifi_mode_active ||
      spin_requested_command(spin_throttle_input_percent) >= 200 ||
@@ -1267,7 +1278,9 @@ void loop()
     pending_translation_enabled = false;
     if(robot_state == ROBOT_MELTY)
     {
-     if((reversed == false && duty[CH_SPIN_DIR] > 50) || (reversed == true && duty[CH_SPIN_DIR] < 50)) //activates celebration led display if reverse switch is toggled while spinning
+     if(!SIX_CHANNEL_RADIO &&
+        ((reversed == false && duty[CH_SPIN_DIR] > 50) ||
+         (reversed == true && duty[CH_SPIN_DIR] < 50))) //reverse-switch celebration in eight-channel mode
      {
       set_phase_led_mode(PHASE_LED_DISABLED);
       LEDStatus = "celebrate";

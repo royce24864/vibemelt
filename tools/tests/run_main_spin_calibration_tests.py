@@ -35,6 +35,7 @@ def main():
 #include <map>
 #include <string>
 #include "Spin_Calibration.h"
+#include "Radio_Layout.h"
 using std::isfinite;
 #define constrain(x, lo, hi) ((x) < (lo) ? (lo) : ((x) > (hi) ? (hi) : (x)))
 #define DEBUG_LOGF(...) ((void)0)
@@ -58,13 +59,12 @@ SpinCalibration spin_calibration[2];
 bool reversed = false, rc_status = true, config_mode = false, wifi_mode_active = false;
 enum { CONFIG_STAGE_RPM, CONFIG_STAGE_HEADING };
 int config_calibration_stage = CONFIG_STAGE_RPM;
-int duty[9] = {};
+int duty[NUM_CHANNELS + 1] = {};
 // Calibration tests inject the already normalized spin request at this boundary;
 // the drive-tuning suite exercises the real receiver normalization separately.
 float spin_throttle_input_percent = 0;
-const int CH_SPIN_DIR = 5, CH_SPIN_THROTTLE = 3;
 int spin_requested_command(float) { return duty[CH_SPIN_THROTTLE] * 10; }
-const int CH_TRANSLATE_LR = 1, stick_deadzone_percent = 8;
+const int stick_deadzone_percent = 8;
 const float config_rpm_offset_rate = .04f, config_led_offset_rate_dps = 90;
 unsigned long now_ms = 50, last_config_adjust_ms = 0;
 unsigned long millis() { return now_ms; }
@@ -86,19 +86,19 @@ int main() {
   load_spin_calibration(spin_calibration[1], "r_", spin_calibration[0]);
   assert(near(getRotationOffsetForRpm(1500), 1.05f));
   assert(near(current_led_heading_phase_deg(), 330));
-  duty[5] = 100;
+  duty[CH_SPIN_DIR] = 100;
   update_spin_direction_input();
   assert(reversed); // Works while throttle is zero, before calibration entry.
   assert(near(getRotationOffsetForRpm(1500), 1.05f));
   config_mode = true;
-  duty[5] = 0;
+  duty[CH_SPIN_DIR] = 0;
   update_spin_direction_input();
   assert(reversed); // CH5 cannot redirect an active calibration session.
   spin_calibration[1].offset = .94f;
   spin_calibration[1].led_heading_offset_deg = 50;
   assert(near(getRotationOffsetForRpm(1500), .94f));
   assert(near(current_led_heading_phase_deg(), 80));
-  duty[1] = 0;
+  duty[CH_TRANSLATE_LR] = 0;
   handle_config_adjustments();
   assert(near(spin_calibration[1].offset, .942f));
   assert(near(spin_calibration[0].offset, 1.04f));
@@ -124,9 +124,9 @@ int main() {
   assert(near(getRotationOffsetForRpm(1500), .96f));
   assert(near(current_led_heading_phase_deg(), 80));
   assert(spin_calibration[1].correction_throttle[0] == -20);
-  duty[3] = 20; update_spin_direction_input(); assert(reversed);
-  duty[3] = 19; duty[5] = 50; update_spin_direction_input(); assert(reversed);
-  duty[5] = 0; rc_status = false; update_spin_direction_input(); assert(reversed);
+  duty[CH_SPIN_THROTTLE] = 20; update_spin_direction_input(); assert(reversed);
+  duty[CH_SPIN_THROTTLE] = 19; duty[CH_SPIN_DIR] = 50; update_spin_direction_input(); assert(reversed);
+  duty[CH_SPIN_DIR] = 0; rc_status = false; update_spin_direction_input(); assert(reversed);
   rc_status = true; wifi_mode_active = true; update_spin_direction_input(); assert(reversed);
   wifi_mode_active = false; update_spin_direction_input(); assert(!reversed);
   assert(near(getRotationOffsetForRpm(1500), 1.05f));
@@ -148,7 +148,8 @@ int main() {
     command = [args.compiler]
     if Path(args.compiler).stem.lower() == "zig":
         command += ["c++", "-target", "x86_64-windows-gnu"]
-    command += ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I",
+    command += ["-std=c++17", "-Wall", "-Wextra", "-Werror",
+                "-DVIBEMELT_RADIO_CHANNELS=8", "-I",
                 str(ROOT / "src/main"), str(cpp), "-o", str(exe)]
     subprocess.run(command, check=True)
     subprocess.run([str(exe)], check=True)

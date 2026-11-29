@@ -37,9 +37,7 @@ def main():
                  "DEFAULT_TRANSLATION_SCALE_FACTOR", "MIN_TRANSLATION_SCALE_FACTOR",
                  "MAX_TRANSLATION_SCALE_FACTOR", "DEFAULT_TOP_LED_PHASE_OFFSET_DEG",
                  "DEFAULT_BOTTOM_LED_PHASE_OFFSET_DEG", "MIN_LED_PHASE_OFFSET_DEG",
-                 "MAX_LED_PHASE_OFFSET_DEG", "NUM_CHANNELS", "CH_SPIN_THROTTLE",
-                 "CH_TRANSLATE_LR", "CH_TRANSLATE_FB", "CH_WIFI_MODE", "CH_SPIN_DIR",
-                 "CH_CONFIG_MODE", "CH_CONFIG_SAVE", "CH_HEADING_YAW",
+                 "MAX_LED_PHASE_OFFSET_DEG",
                  "stick_deadzone_percent", "throttle_low_percent", "wifi_entry_max_rpm",
                  "RC_VALID_MIN_US", "RC_VALID_MAX_US", "RC_FRAME_TIMEOUT_MS"):
         match = re.search(r"^(?:constexpr|const) [^\n;]*\b" + name +
@@ -79,6 +77,7 @@ def main():
 #include <map>
 #include <string>
 #include <utility>
+#include "Radio_Layout.h"
 using std::isnan;
 using std::isfinite;
 using String = std::string;
@@ -598,7 +597,8 @@ int main(int argc, char **argv) {
         command += ["c++"]
         if os.name == "nt":
             command += ["-target", "x86_64-windows-gnu"]
-    command += ["-std=c++17", "-Wall", "-Wextra", "-Werror", str(cpp),
+    command += ["-std=c++17", "-Wall", "-Wextra", "-Werror",
+                "-DVIBEMELT_RADIO_CHANNELS=8", "-I", str(FIRMWARE), str(cpp),
                 "-o", str(exe)]
     subprocess.run(command, check=True)
     subprocess.run([str(exe), str(build / "spin-curve-fixture.json")], check=True)

@@ -27,8 +27,7 @@ def main():
     main_source = (FIRMWARE / "main.ino").read_text()
     motor_source = (FIRMWARE / "Motor_Control.ino").read_text()
     constants = []
-    for name in ("NUM_CHANNELS", "CH_TRANSLATE_LR", "CH_TRANSLATE_FB",
-                 "CH_CONFIG_SAVE", "TANK_BOOST_SAMPLE_INTERVAL_MS",
+    for name in ("TANK_BOOST_SAMPLE_INTERVAL_MS",
                  "TANK_DRIVE_LIMIT", "TANK_STEERING_LIMIT", "TANK_BOOST_DRIVE_LIMIT",
                  "TANK_BOOST_STEERING_LIMIT", "DEFAULT_MOTOR_FULL_SCALE_PERCENT",
                  "MIN_MOTOR_FULL_SCALE_PERCENT", "MAX_MOTOR_FULL_SCALE_PERCENT"):
@@ -68,6 +67,7 @@ def main():
 #include <cstdio>
 #include <limits>
 #include <initializer_list>
+#include "Radio_Layout.h"
 #define constrain(x, lo, hi) ((x) < (lo) ? (lo) : ((x) > (hi) ? (hi) : (x)))
 #define DEBUG_LOGF(...) ((void)0)
 '''
@@ -237,7 +237,8 @@ int main() {
         command += ["c++"]
         if os.name == "nt":
             command += ["-target", "x86_64-windows-gnu"]
-    command += ["-std=c++17", "-Wall", "-Wextra", "-Werror", str(cpp),
+    command += ["-std=c++17", "-Wall", "-Wextra", "-Werror",
+                "-DVIBEMELT_RADIO_CHANNELS=8", "-I", str(FIRMWARE), str(cpp),
                 "-o", str(exe)]
     subprocess.run(command, check=True)
     subprocess.run([str(exe)], check=True)

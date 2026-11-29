@@ -107,10 +107,10 @@ To start the RPM table over after changing the robot, wait more than three secon
 
 With CH5 OFF, CH3 down, sticks centered, and the robot stopped, hold CH6 ON for one second. Connect your phone/computer to **`vibemelt.ai`**, password **`vibemelt`**, then open [the settings page](http://192.168.4.1/). Motors stay off in WiFi mode. Turn CH6 OFF to leave it.
 
-For different motors, use **Full-output throttle (%)** on that page to set the spin output limit; the current default is about **64.7%**. It also sets the CH3 position that requests full spin: about 65% stick at the default. Saved WiFi settings survive uploads, so use the page's Save/Reset controls to change them. Compare the displayed battery voltage with a multimeter and adjust **Battery voltage multiplier** if needed.
+For different motors, use **Full-output throttle (%)** on that page to set the spin output limit; the current default is about **64.7%**. It also sets the CH3 position that requests full spin: about 65% stick at the default. Saved WiFi settings survive uploads, so use the page's Save/Reset controls to change them.
 
 For a first drive in the enclosure, start with CH3 down and switches OFF. The right stick drives in tank mode. Center it, slowly raise CH3 to spin, then use the right stick to move while spinning. To stop, lower CH3 and center the drive sticks.
 
-More detail: [full README](README.md), [dual-sensor version](src/main_dual_acc/README.md), [simulator](tools/sim/README.md), and [optional traction control](docs/traction-control.md).
+More detail: [full README](README.md) and [simulator](tools/sim/README.md).
 
 Thanks to [AriM224's Beyblade Melty Brain Kit](https://github.com/AriM224/Beyblade-Melty-Brain-Kit) and [skysdottir's PotatoMelt ESP32](https://github.com/skysdottir/potatomelt-esp32).

@@ -63,7 +63,7 @@ void reset_tank_boost()
 
 void update_tank_boost()
 {
-  if(robot_state != ROBOT_TANK || config_mode || wifi_mode_active ||
+  if(SIX_CHANNEL_RADIO || robot_state != ROBOT_TANK || config_mode || wifi_mode_active ||
      !rc_status || !accel_sensor_healthy || battery_critical_latched)
   {
     reset_tank_boost();

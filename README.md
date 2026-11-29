@@ -19,14 +19,11 @@ This project builds on the work shared in these repositories. Thanks to their au
 
 ```text
 src/main/       Arduino sketch, firmware tabs, and DShot support
-src/main_dual_acc/ Separate dual-accelerometer sketch based on main
 libraries/      Bundled Arduino dependencies and their license notices
 tools/sim/      Python simulator and robustness checks
 ```
 
 The sketch entry point is [main.ino](src/main/main.ino). See [Build](#build) for Arduino IDE and command-line setup, or the [simulator README](tools/sim/README.md) for desktop simulation.
-
-The experimental [dual-accelerometer variant](src/main_dual_acc/README.md) opens with `src/main_dual_acc/main_dual_acc.ino`. It estimates spin speed from two sensors and reports an apparent spin center; its PCB geometry, calibration, and limits are documented separately.
 
 ## Hardware Connections
 
@@ -79,7 +76,7 @@ Battery - ----------------------------+----> GND
 
 All signal grounds must be common. Do not power motors, ESC power stages, or the LED-strip load from a GPIO. ESC battery leads and motor phase wires follow the ESC/motor manufacturers' wiring and do not connect to XIAO I/O. Use regulated power compatible with each peripheral and verify its supply and logic-level limits.
 
-The firmware includes transport code based on DShotRMT 0.9.5, with local repairs for optional bidirectional reception. The default build sends ordinary DShot300. AM32 3D throttle mapping uses raw zero for stopped input, forward values 49–1047, and reverse values 1050–2047. Startup sends zero for arming and repeatedly selects AM32 3D mode without saving ESC settings. The controller subsequently sends raw zero while idle and replaces it with mapped throttle when tank, spin-up, melty, or config mode requests motor output. Reversible/3D mode is separate from bidirectional RPM telemetry. Enabling the optional traction flag enables same-wire RPM reception; see [traction wiring and bench test](docs/traction-control.md). If one mechanical motor direction is wrong, correct its wiring or the corresponding `reverse_right_motor` / `reverse_left_motor` setting; retain the documented left/right signal pins.
+The firmware includes the DShotRMT 0.9.5 library source and uses its unmodified ESP-IDF 5 RMT encoder, DShot300 timing, packet construction, command handling, and frame-spacing logic. The firmware only supplies PotatoMelt's AM32 3D throttle mapping: raw zero is stopped input, forward throttle uses raw values 49-1047, and reverse throttle uses 1050-2047. At startup, a short sequence of non-throttle ESC-info frames helps AM32 classify DShot when its input mode is set to AUTO; 1.5 seconds of raw zero then satisfies AM32's arming counter. The controller subsequently sends raw zero while idle and immediately replaces it with mapped throttle when tank, spin-up, melty, or config mode requests motor output. Configure and save 3D motor mode on both AM32 ESCs before use; this is separate from bidirectional DShot telemetry, which this transport does not enable. If one mechanical motor direction is wrong, correct its wiring or change `reverse_1_motor` near the top of `main.ino`; do not interchange the documented left/right signal pins.
 
 Each LED output is configured for ten NeoPixels. If a strip has a different length, change `NUMPIXELST` and/or `NUMPIXELSB` near the top of `main.ino`.
 
@@ -211,13 +208,12 @@ A normalized spin request greater than 10% selects spin-up until estimated RPM e
 ```cpp
 growth = pow(max(measured_rpm, spin_ramp_start_rpm), 1.2)
        - pow(spin_ramp_start_rpm, 1.2);
-allowed_command = int(constrain(spin_ramp_start_command + acc_rate * growth,
-                                spin_ramp_start_command, 999));
+allowed_command = int(constrain(200 + acc_rate * growth, 200, 999));
 ```
 
-The start-command ceiling is adjustable through `spin_ramp_start_command`, from 0 to 999, default `300`. The exponent is fixed at 1.2. `spin_ramp_start_rpm` sets the knee where the ceiling begins rising above the selected command; its default is `550 RPM`, adjustable from 0 to 5000 RPM. `acc_rate` independently sets the growth coefficient above the knee, from `0.01` to `1.00`, default `0.06`. Changing this coefficient changes the curve's steepness without moving the selected knee. Changing the knee shifts where the rise starts without changing the coefficient. The default curve holds logical 300 through 550 RPM, then rises with the 0.06 coefficient until the 999 cap.
+The start-command ceiling is fixed at logical 200 and the exponent is fixed at 1.2. `spin_ramp_start_rpm` sets the knee where the ceiling begins rising above that level; its default is approximately `1003.9606 RPM`, adjustable from 0 to 5000 RPM. `acc_rate` independently sets the growth coefficient above the knee, from `0.01` to `1.00`, default `0.05`. Changing this coefficient changes the curve's steepness without moving the selected knee. Changing the knee shifts where the rise starts without changing the coefficient. The default pair reproduces the former `max(200, 0.05 × RPM^1.2)` curve before the 999 cap and integer truncation.
 
-Requested throttle can always select a command below the selected starting ceiling. The same base-command ceiling applies in both spin directions and while translating; translation pulses can still accelerate one motor toward full logical command. Logical commands are clamped to ±999 before the final physical output scaling. This is a command ceiling versus measured body RPM, not a prediction of acceleration over time; actual acceleration also depends on the motors, ESCs, battery, traction, and load.
+Requested throttle can always select a command below the ceiling, including below 200. The same base-command ceiling applies in both spin directions and while translating; translation pulses can still accelerate one motor toward full logical command. Logical commands are clamped to ±999 before the final physical output scaling. This is a command ceiling versus measured body RPM, not a prediction of acceleration over time; actual acceleration also depends on the motors, ESCs, battery, traction, and load.
 
 `motor_full_scale_percent`, shown as **Full-output throttle (%)** in the WiFi configurator, has two linked effects: it sets the raw CH3 position that becomes a 100% logical spin request, and it sets the physical output ceiling for spin, translation, and config-mode commands. Its range is `1–100%`, with a default of `64.70588%`. Their command flow is:
 
@@ -227,7 +223,7 @@ Logical request -> RPM acceleration ceiling -> spin/translation mixing
 Final mixed command × configured percent / 100 -> rounded physical command -> DShot
 ```
 
-All mixing retains the logical ±999 range. Final spin, translation, and config-mode commands are scaled exactly once; tank commands retain the ±999 clamp and bypass that scaling. At a setting of 50%, raw CH3 at 50% requests logical 999; when the RPM ceiling permits it, the final spin command is 500. At a translation scale factor of 1.0, full stick interpolates to logical 999/0, which becomes physical 500/0. The default translation scale of 0.6 applies 60% of the difference from base to those endpoints. At the default endpoint, full logical spin output becomes physical 646 after rounding. Reaching the configured CH3 endpoint does not bypass the acceleration ceiling: low-RPM spin-up can still command less than the physical maximum.
+All mixing retains the logical ±999 range. Final spin, translation, and config-mode commands are scaled exactly once; tank commands retain the ±999 clamp and bypass that scaling. At a setting of 50%, raw CH3 at 50% requests logical 999; when the RPM ceiling permits it, the final spin command is 500. Full translation interpolates to logical 999/0, which becomes physical 500/0. At the default endpoint, full logical spin or translation output becomes physical 646 after rounding. Reaching the configured CH3 endpoint does not bypass the acceleration ceiling: low-RPM spin-up can still command less than the physical maximum.
 
 The default ratio uses 1100 KV / 1700 KV on the same 3S supply as an ideal voltage/speed scale. It does not promise equal measured motor RPM, body RPM, motor differential, or translation force. The setting leaves measured body-RPM filtering, phase timing, pulse width, and calibration values unchanged.
 
@@ -342,12 +338,6 @@ LED feedback for final save:
 - Green pixel count on both strips shows saved RPM correction points.
 - White marker shows the next slot if fewer than 8 points are saved.
 
-## Optional dynamic traction control
-
-An experimental, disabled-by-default wheel overspeed governor can reduce the existing spin/translation command ceiling using bidirectional AM32 motor RPM. Set `VIBEMELT_DYNAMIC_TRACTION_CONTROL=1` in `src/main/Traction_Settings.h` or the compiler flags. The WiFi UI then adds wheel radius, wheel spacing, motor poles, gearing, relative overspeed, and startup lead controls. Initial geometry is 20 mm radius / 110 mm track, with a 15% plus 150 body-equivalent RPM allowance. Confirm the motor pole count; the initial 14-pole value is unverified.
-
-See [algorithm, wiring, settings, and bench test](docs/traction-control.md) before enabling it. RPM returns on the existing signal wire; the open-drain link needs a suitable pull-up to 3.3 V on each ESC signal. The existing RPM ceiling remains the base spin-command bound and fallback; translation retains its configured differential and physical output limit.
-
 ## Translation Tuning Variables
 
 Most translation tuning lives near the top of `main.ino`, with the phase logic in `Motor_Control.ino` and RPM/heading timing in `Heading.ino`.
@@ -357,16 +347,15 @@ Most translation tuning lives near the top of `main.ino`, with the phase logic i
 | Variable | Default | Where | What it affects |
 | --- | --- | --- | --- |
 | `motor_full_scale_percent` | `64.70588%` | NVS/WiFi config | Raw CH3 endpoint for a full logical request and final physical ceiling for spin, translation, and config output; adjustable from 1 to 100%. Tank output bypasses it. |
-| `spin_ramp_start_command` | `300` | NVS/WiFi config | Logical ceiling at and below the RPM knee; adjustable from 0 to 999 independently of the knee and growth coefficient. |
-| `spin_ramp_start_rpm` | `550` | NVS/WiFi config | Knee where the selected logical starting ceiling begins rising; adjustable from 0 to 5000 RPM independently of the growth coefficient. |
-| `acc_rate` | `0.06` | NVS/WiFi config | Growth coefficient above the selected spin-ramp knee; adjustable from 0.01 to 1.00 without moving the knee. |
+| `spin_ramp_start_rpm` | `1003.9606` | NVS/WiFi config | Knee where the fixed logical-200 ceiling starts rising; adjustable from 0 to 5000 RPM independently of the growth coefficient. |
+| `acc_rate` | `0.05` | NVS/WiFi config | Growth coefficient above the selected spin-ramp knee; adjustable from 0.01 to 1.00 without moving the knee. |
 | `heading_yaw_rate_dps` | `180.0` | `main.ino` | How quickly CH4 rotates the runtime drive-heading frame during normal driving. |
 | `config_rpm_offset_rate` | `0.04` | `main.ino` | Maximum rate at which CH1 changes RPM correction; the RPM-stage stick response ramps smoothly from the deadband edge. |
 | `config_led_offset_rate_dps` | `90.0` | `main.ino` | How quickly CH1 changes LED offset while config mode CH2 is pulled back. |
 | `stick_deadzone_percent` | `8` | `main.ino` | Stick deadband around center. |
 | `percentdecel` | `25` | `main.ino` | Live angular width of each opposing translation pulse. |
 | `TRANSLATION_LED_ARC_WIDTH_DEG` | `54.0` | `main.ino` | Total width of each centered translation-direction LED arc in MELTY and heading calibration; independent of motor pulse width. |
-| `translation_scale_factor` | `0.6` | NVS/WiFi config | Adjustable from 0.0 to 2.0: 0.0 disables the differential, 0.6 applies 60%, 1.0 keeps the full result, and values above 1.0 amplify it within the motor command limits. |
+| `translation_scale_factor` | `1.0` | NVS/WiFi config | Adjustable from 0.0 to 2.0: 0.0 disables the differential, 0.5 halves it, 1.0 keeps the full result, and values above 1.0 amplify it within the motor command limits. |
 | `led_heading_offset_deg` | `315` | `main.ino` | Runtime LED-only phase offset. It starts at this default and is replaced by a valid saved NVS value at boot. |
 | `top_led_phase_offset_deg` | `0` | NVS/WiFi config | Persistent display trim added only to the top heading marker after saved calibration; adjustable from -180 to +180 degrees. |
 | `bottom_led_phase_offset_deg` | `0` | NVS/WiFi config | Persistent display trim added only to the bottom heading marker after its normal 180-degree underside orientation; adjustable from -180 to +180 degrees. |
@@ -449,11 +438,11 @@ slow_output     = base_spin * (1 - scaled_change);
 fast_output     = base_spin + (same_sign_limit - base_spin) * scaled_change;
 ```
 
-At the default `percentdecel = 25`, each live angular window is 90 degrees wide. The windows begin at the field-vector target phase and target phase + 180 degrees. While phase remains inside a window, the mapping moves one motor toward full command and the other toward zero, scaled by `translation_scale_factor` (range `0.0–2.0`, default `0.6`). Outside both windows, both motors immediately return to the base spin command. Phase is evaluated at 2 kHz and the resulting commands are transmitted at the existing 1 kHz DShot rate.
+At the default `percentdecel = 25`, each live angular window is 90 degrees wide. The windows begin at the field-vector target phase and target phase + 180 degrees. While phase remains inside a window, the mapping moves one motor toward full command and the other toward zero, scaled by `translation_scale_factor` (range `0.0–2.0`, default `1.0`). Outside both windows, both motors immediately return to the base spin command. Phase is evaluated at 2 kHz and the resulting commands are transmitted at the existing 1 kHz DShot rate.
 
 The dark-red translation-direction LEDs use separate fixed 54-degree arcs: ±27 degrees centered on the requested direction and its opposite. `TRANSLATION_LED_ARC_WIDTH_DEG` sets this display width in both MELTY operation and heading calibration. Changing `percentdecel` changes only the motor pulses; their default remains 25% of a rotation, or 90 degrees per pulse.
 
-Translation pulses require estimated RPM above 400 even if the main loop has requested translation. At full stick with a scale factor of `1.0`, the interpolation commands one motor to logical zero and the other to `999` in normal spin or `-999` in reversed spin. With the default scale factor of `0.6`, it moves each motor 60% of the way from base to those endpoints; for example, a logical base of 999 produces a pulse of 999/400 after rounding. The final output scaling then applies `motor_full_scale_percent`. Half a revolution later, the motors swap roles. Partial stick further reduces the difference from base before the single final scaling step.
+Translation pulses require estimated RPM above 400 even if the main loop has requested translation. At full stick with the default scale factor of `1.0`, the interpolation commands one motor to logical zero and the other to `999` in normal spin or `-999` in reversed spin. The final output scaling turns these into physical 0/646 at the default `motor_full_scale_percent`, or 0/500 at a 50% setting. Half a revolution later, the motors swap roles. Partial stick interpolates each motor between its logical base command and those endpoints before the single final scaling step.
 
 An explicit sign-preservation guard clamps every translated output between zero and the full-scale endpoint matching its base command. Translation can slow a motor to zero but cannot command it into reverse. `translation_scale_factor` multiplies each motor's difference from base after stick scaling, while `percentdecel` controls pulse duration. Values above `1.0` amplify that difference, subject to the same command clamps. For example, if the unscaled pulse changes a base of 600 into 800/400, a factor of 0.5 produces 700/500, while a factor of 2.0 produces 999/200 after clamping.
 
@@ -552,27 +541,25 @@ The DShot error statistic is the ESP32 DShot TX API error count. It reports loca
 
 ### WiFi drive configurator
 
-The dashboard loads the configurator before the larger diagnostic responses. It can change nine persistent settings while the controller is safely stopped in WiFi mode. Each setting has its own Save and Reset-to-default button. Save requests are range-checked, written to NVS, read back for verification, and rejected outside the WiFi safety state.
+The dashboard loads the configurator before the larger diagnostic responses. It can change seven persistent drive and LED settings while the controller is safely stopped in WiFi mode. Each setting has its own Save and Reset-to-default button. Save requests are range-checked, written to NVS, read back for verification, and rejected outside the WiFi safety state.
 
-- `battery_voltage_multiplier` (**Battery voltage multiplier (×)**): `0.8000×–1.2000×` in `0.0001` steps, default `1.0000×`. The dashboard holds the first valid uncorrected reading for the page and previews the result as you edit the multiplier. Reload the page to take a new reading. Divide the meter reading by the captured raw voltage; for example, `13.00 V ÷ 12.20 V` gives `1.0656`. Save to apply the multiplier to live readings and low-voltage checks. Previously saved offsets are ignored.
-- `motor_full_scale_percent` (**Full-output throttle (%)**): `1–100%`, default `64.70588%`. Sets both the raw spin-throttle endpoint that means logical 100% and the physical output ceiling after spin, translation, or config mixing. Full stick reaches that ceiling with the opposite motor at zero when the translation scale factor is 1.0. The RPM acceleration ceiling remains active. Ordinary and boosted tank output bypass this percentage.
-- `translation_scale_factor`: `0.00–2.00`, default `0.60`. Scales the difference between the base spin command and the translation-pulse command. Zero disables translation modulation; one applies the full difference; values above one amplify it, with motor commands clamped between zero and the same-direction full-scale limit.
+- `motor_full_scale_percent` (**Full-output throttle (%)**): `1–100%`, default `64.70588%`. Sets both the raw spin-throttle endpoint that means logical 100% and the physical output ceiling after spin, translation, or config mixing. Full translation still reaches that ceiling with the opposite motor at zero. The RPM acceleration ceiling remains active. Ordinary and boosted tank output bypass this percentage.
+- `translation_scale_factor`: `0.00–2.00`, default `1.00`. Scales the difference between the base spin command and the translation-pulse command. Zero disables translation modulation; one applies the full difference; values above one amplify it, with motor commands clamped between zero and the same-direction full-scale limit.
 - `percentdecel`: `1–50%`, default `25%`. Sets the live angular width of each opposing translation pulse. Larger values apply the impulse longer but can increase braking, current, ESC stress, and motor heat.
-- `spin_ramp_start_command`: `0–999`, default `300`. Sets the logical command ceiling at and below the selected RPM knee. It raises or lowers the curve without moving the knee or changing its growth coefficient.
-- `spin_ramp_start_rpm`: `0–5000 RPM`, default `550 RPM`. Sets where the logical command ceiling starts rising above its selected starting command. It can move independently of the starting command and growth coefficient.
-- `acc_rate`: `0.01–1.00`, default `0.06`, adjustable in steps of `0.01`. Multiplies the `RPM^1.2` growth above the selected knee; a higher value makes that part of the ceiling steeper without moving the knee. The formula is `int(clamp(start_command + acc_rate × (max(RPM, knee)^1.2 − knee^1.2), start_command, 999))`.
+- `spin_ramp_start_rpm`: `0–5000 RPM`, default approximately `1003.9606 RPM`. Sets where the logical command ceiling starts rising above its fixed 200 level. It can move independently of the growth coefficient.
+- `acc_rate`: `0.01–1.00`, default `0.05`, adjustable in steps of `0.01`. Multiplies the `RPM^1.2` growth above the selected knee; a higher value makes that part of the ceiling steeper without moving the knee. The formula is `int(clamp(200 + acc_rate × (max(RPM, knee)^1.2 − knee^1.2), 200, 999))`.
 - `top_led_phase_offset_deg`: `-180–+180°`, default `0°`. Adds a display-only phase trim to the top heading marker after the shared saved LED calibration.
 - `bottom_led_phase_offset_deg`: `-180–+180°`, default `0°`. Adds a display-only phase trim to the bottom heading marker after its normal 180-degree underside orientation.
 
-The spin-curve graph is a self-contained SVG served by the controller and works without an internet connection. Its axes stay fixed at 0–5000 body RPM and 0–1000 logical command. The dotted reference is the firmware-default curve; the solid curve previews the edited starting command, knee, and coefficient as inputs change. Previewing does not change motor commands. Save persists a setting to the controller; until then, edits are an unsaved graph preview. The graph shows the logical acceleration ceiling for a full normalized spin request, before the final `motor_full_scale_percent` scaling; at the default 64.71% scale, logical 999 becomes physical 646.
+The spin-curve graph is a self-contained SVG served by the controller and works without an internet connection. Its axes stay fixed at 0–5000 body RPM and 0–1000 logical command. The dotted reference is the firmware-default curve; the solid curve previews the edited knee and coefficient as inputs change. Previewing does not change motor commands. Save persists a setting to the controller; until then, edits are an unsaved graph preview. The graph shows the logical acceleration ceiling for a full normalized spin request, before the final `motor_full_scale_percent` scaling; at the default 64.71% scale, logical 999 becomes physical 646.
 
 Saved values are stored in the `vibemelt` NVS namespace and load at boot. Resetting a setting stores its firmware default. Configuration storage is separate from the volatile session telemetry, which remains RAM-only.
 
 The full-output setting uses the NVS key `motor_full_pct`. A missing saved value loads the new default; later Save or Reset changes persist across reboots. Adding or changing this setting does not clear accelerometer zero, RPM correction points, or LED calibration.
 
-The spin-ramp knee uses the NVS key `ramp_start_rpm`, and the starting command uses `ramp_start_cmd`. Missing or invalid values load the corresponding defaults of 550 RPM and logical 300; valid saved values and coefficients persist independently. In the WiFi UI, the dotted reference curve uses the 300 starting command / 550 RPM / 0.06 firmware defaults. Each setting has its own reset button, so an older saved curve can be restored one setting at a time.
+The spin-ramp knee uses the NVS key `ramp_start_rpm`. When that key is missing, the firmware seeds the knee with `pow(200 / saved_acc_rate, 1 / 1.2)` so an existing valid saved coefficient keeps its legacy spin-ceiling curve. With the default coefficient, this gives approximately 1003.9606 RPM. Subsequent knee and coefficient changes persist independently. This addition preserves accelerometer, RPM, and LED calibration, full-output scaling, translation pulse width, and the separate LED arc width.
 
-When migrating from the former linear spin-up curve, `drive_tune_v` installs the firmware-default `acc_rate` (currently `0.06`) and `percentdecel = 25` once. Changing firmware defaults does not repeat this migration or overwrite valid saved tuning. Use each setting's WiFi Reset button to apply its current default on an already-configured controller.
+On the first boot after this tuning upgrade, the `drive_tune_v` migration installs `acc_rate = 0.05` and `percentdecel = 25` once. Accelerometer, RPM, and LED calibration are preserved. Later changes saved through the web UI load normally on subsequent boots.
 
 When upgrading from firmware that used a different NVS namespace, saved settings are not imported. Recalibrate the accelerometer, RPM correction table, and LED heading offset, and reapply any custom drive settings after flashing.
 
